@@ -77,7 +77,7 @@ async function refreshCatalog(region,serial){
   const q=new URLSearchParams({access_token:TOKEN,bbox:[lng-.02,lat-.02,lng+.02,lat+.02].map(x=>x.toFixed(5)).join(','),fields:'id,geometry,camera_type,sequence',is_pano:'true',limit:'6'});
   const res=await fetch('https://graph.mapillary.com/images?'+q,{signal:AbortSignal.timeout(10000)});
   if(!res.ok)return [];
-  const json=await res.json();return (json.data||[]).filter(x=>x.camera_type==='spherical'&&x.geometry?.coordinates?.length===2&&x.sequence).map(x=>({id:String(x.id),lat:x.geometry.coordinates[1],lng:x.geometry.coordinates[0],seq:x.sequence,area,region,connected:false}));
+  const json=await res.json();return (json.data||[]).filter(x=>['spherical','equirectangular'].includes(x.camera_type)&&x.geometry?.coordinates?.length===2&&x.sequence).map(x=>({id:String(x.id),lat:x.geometry.coordinates[1],lng:x.geometry.coordinates[0],seq:x.sequence,area,region,connected:false}));
  }catch{return[]}});
  const rows=(await Promise.all(searches)).flat();if(serial!==session)return;for(const p of rows){p.connected=rows.some(x=>x.id!==p.id&&x.seq===p.seq&&distance(x,p)<.5);if(!pool.some(x=>x.id===p.id))pool.push(p)}
 }
