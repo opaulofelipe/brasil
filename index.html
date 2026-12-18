@@ -7,12 +7,12 @@
 <title>GeoBrasil</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="vendor/mapillary/mapillary.css">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
 <header class="topbar">
   <a class="brand" href="#" aria-label="GeoBrasil" id="brand"><span class="brand-icon"><i></i></span><span>geo<span>brasil</span></span></a>
-  <div class="progress" aria-label="Progresso da partida"><span id="round">RODADA 1/5</span><div id="round-dots" class="dots" aria-hidden="true"></div></div>
+  <div class="progress" aria-label="Progresso da partida"><span id="round">RODADA 1/5</span><div id="round-dots" class="dots" aria-hidden="true"></div><span id="timer" class="round-timer" role="timer" aria-label="Tempo de exploração restante" hidden>02:00</span></div>
   <div class="scoreboard"><small>PONTOS</small><strong id="score">0<span>/500</span></strong></div>
 </header>
 <main class="game" id="game">
@@ -23,8 +23,8 @@
       <div class="welcome-card">
         <span class="welcome-mark" aria-hidden="true"><i></i></span>
         <h1>Onde no Brasil?</h1>
-        <p>Explore as ruas. Localize o lugar no mapa.</p>
-        <div class="welcome-details"><span>5 rodadas</span><span>360°</span><span>500 pontos</span></div>
+        <p>Explore as ruas por até dois minutos. Depois, conclua seu palpite no mapa.</p>
+        <div class="welcome-details"><span>5 rodadas</span><span>2 min por rodada</span><span>500 pontos</span></div>
         <button id="start" class="primary welcome-start" type="button">Começar partida <span aria-hidden="true">→</span></button>
         <p id="record" class="record"></p>
       </div>
@@ -67,6 +67,6 @@
 <script src="config.js"></script>
 <script src="data.js"></script>
 <script src="logic.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
