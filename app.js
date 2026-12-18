@@ -6,6 +6,31 @@ const TOKEN=window.GEOBRASIL_TOKEN;
 const data=window.GEOBRASIL_DATA||{catalog:[],areas:{}};
 let pool=data.catalog.slice(), viewer=null, map=null, guessMarker=null, truthMarker=null, line=null, session=0, stage='welcome', history=[], regions=[], chosen=null, guess=null, lastTotal=0, recent=readRecent();
 let tried=new Set(), loading=false, resetBusy=false;
+const ROUND_MS=120000;
+let deadline=0,clockInterval=null;
+const CITY_UF={"Rio Branco":"AC","Maceió":"AL","Macapá":"AP","Manaus":"AM","Salvador":"BA","Vitória da Conquista":"BA","Feira de Santana":"BA","Ilhéus":"BA","Fortaleza":"CE","Juazeiro do Norte":"CE","Sobral":"CE","Brasília":"DF","Vitória":"ES","Cachoeiro de Itapemirim":"ES","Linhares":"ES","Goiânia":"GO","Anápolis":"GO","Rio Verde":"GO","Catalão":"GO","Caldas Novas":"GO","São Luís":"MA","Cuiabá":"MT","Rondonópolis":"MT","Sinop":"MT","Barra do Garças":"MT","Campo Grande":"MS","Dourados":"MS","Três Lagoas":"MS","Belo Horizonte":"MG","Juiz de Fora":"MG","Uberlândia":"MG","Uberaba":"MG","Montes Claros":"MG","Ouro Preto":"MG","Poços de Caldas":"MG","Belém":"PA","Santarém":"PA","Marabá":"PA","Altamira":"PA","Parauapebas":"PA","Ananindeua":"PA","João Pessoa":"PB","Campina Grande":"PB","Curitiba":"PR","Londrina":"PR","Maringá":"PR","Ponta Grossa":"PR","Cascavel":"PR","Guarapuava":"PR","Recife":"PE","Caruaru":"PE","Petrolina":"PE","Teresina":"PI","Parnaíba":"PI","Rio de Janeiro":"RJ","Petrópolis":"RJ","Nova Friburgo":"RJ","Volta Redonda":"RJ","Campos dos Goytacazes":"RJ","Niterói":"RJ","Natal":"RN","Mossoró":"RN","Porto Alegre":"RS","Caxias do Sul":"RS","Pelotas":"RS","Santa Maria":"RS","Passo Fundo":"RS","Bento Gonçalves":"RS","Gramado":"RS","Canoas":"RS","Porto Velho":"RO","Ji-Paraná":"RO","Boa Vista":"RR","Florianópolis":"SC","Joinville":"SC","Blumenau":"SC","Chapecó":"SC","Lages":"SC","São Paulo":"SP","Campinas":"SP","Santos":"SP","Ribeirão Preto":"SP","Sorocaba":"SP","Bauru":"SP","São José dos Campos":"SP","São José do Rio Preto":"SP","Caraguatatuba":"SP","Aracaju":"SE","Palmas":"TO","Araguaína":"TO"};
+function locationName(p){return p.area+(CITY_UF[p.area]?' / '+CITY_UF[p.area]:'')}
+function stopClock(){if(clockInterval!==null)clearInterval(clockInterval);clockInterval=null;deadline=0;$('timer').hidden=true}
+function expireRound(){
+ if(stage!=='playing')return;
+ if(clockInterval!==null)clearInterval(clockInterval);clockInterval=null;deadline=0;
+ stage='guessing';$('timer').hidden=false;$('timer').textContent='00:00';$('timer').classList.add('urgent');
+ $('game').classList.add('time-expired');$('viewer').inert=true;
+ $('reset-view').disabled=true;$('open-map').disabled=true;$('close-map').hidden=true;
+ $('panel-title').textContent='Tempo esgotado';
+ $('hint').textContent=guess?'Confirme seu palpite ou escolha outro ponto no mapa.':'Marque um ponto no mapa e confirme seu palpite.';
+ openMap();
+}
+function updateClock(){
+ if(stage!=='playing'||!deadline)return;
+ const remaining=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+ $('timer').textContent=String(Math.floor(remaining/60)).padStart(2,'0')+':'+String(remaining%60).padStart(2,'0');
+ $('timer').classList.toggle('urgent',remaining<=15);
+ if(remaining===0)expireRound();
+}
+function startClock(){stopClock();deadline=Date.now()+ROUND_MS;$('timer').hidden=false;updateClock();clockInterval=setInterval(updateClock,200)}
+function resetTimedView(){stopClock();$('game').classList.remove('time-expired');$('viewer').inert=false;$('close-map').hidden=false}
+function canGuess(){return stage==='playing'||stage==='guessing'}
 function storageGet(k,fallback){try{return JSON.parse(localStorage.getItem(k))??fallback}catch{return fallback}}
 function storageSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
 function readRecent(){const x=storageGet('geobrasil.recent.v1',[]);return Array.isArray(x)?x.filter(p=>p&&Number.isFinite(p.lat)&&Number.isFinite(p.lng)).slice(-80):[]}
@@ -23,8 +48,8 @@ function showOverlay(mode,title,message,buttonText,callback){
  el.append(inner);
 }
 function hideOverlay(){$('scene-overlay').hidden=true}
-function openMap(){if(!['playing','result','finished'].includes(stage))return;$('game').classList.add('map-open');setTimeout(()=>{if(map){map.invalidateSize({pan:false});if(stage==='result'||stage==='finished')fitResult()}},180)}
-function closeMap(){$('game').classList.remove('map-open');setTimeout(()=>{try{viewer?.resize()}catch{}},180)}
+function openMap(){if(!['playing','guessing','result','finished'].includes(stage))return;$('game').classList.add('map-open');setTimeout(()=>{if(map){map.invalidateSize({pan:false});if(stage==='result'||stage==='finished')fitResult()}},180)}
+function closeMap(){updateClock();if($('game').classList.contains('time-expired'))return;$('game').classList.remove('map-open');setTimeout(()=>{try{viewer?.resize()}catch{}},180)}
 function mapReset(){if(map)map.fitBounds([[-34.1,-74.3],[5.5,-33.8]],{padding:[10,10],animate:false})}
 function marker(at,actual=false){return L.marker([at.lat,at.lng],{icon:L.divIcon({className:'custom-pin',html:'<div class="map-pin'+(actual?' actual':'')+'"></div>',iconSize:[24,24],iconAnchor:[12,24]}),title:actual?'Local verdadeiro':'Seu palpite',zIndexOffset:actual?100:200}).addTo(map)}
 function clearMap(){for(const item of [guessMarker,truthMarker,line])if(item)map.removeLayer(item);guessMarker=truthMarker=line=null;guess=null;mapReset()}
@@ -33,7 +58,7 @@ function setupMap(){
  if(!window.L)throw new Error('Não foi possível carregar o mapa. Confira sua conexão.');
  map=L.map('map',{zoomControl:true,attributionControl:true,minZoom:3,maxZoom:18,maxBounds:[[-60,-100],[25,-10]],maxBoundsViscosity:.5,worldCopyJump:false});
  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);
- mapReset();map.on('click',e=>{if(stage!=='playing')return;guess={lat:e.latlng.lat,lng:e.latlng.lng};if(guessMarker)guessMarker.setLatLng(e.latlng);else guessMarker=marker(guess);$('confirm').disabled=false;$('hint').textContent='Palpite marcado. Confirme ou escolha outro ponto.'});
+ mapReset();map.on('click',e=>{updateClock();if(!canGuess())return;guess={lat:e.latlng.lat,lng:e.latlng.lng};if(guessMarker)guessMarker.setLatLng(e.latlng);else guessMarker=marker(guess);$('confirm').disabled=false;$('hint').textContent='Palpite marcado. Confirme ou escolha outro ponto.'});
 }
 async function setupViewer(){
  if(viewer)return;
@@ -57,7 +82,7 @@ async function refreshCatalog(region,serial){
  const rows=(await Promise.all(searches)).flat();if(serial!==session)return;for(const p of rows){p.connected=rows.some(x=>x.id!==p.id&&x.seq===p.seq&&distance(x,p)<.5);if(!pool.some(x=>x.id===p.id))pool.push(p)}
 }
 async function startRound(){
- if(loading)return;const serial=session;loading=true;stage='loading';tried=new Set();chosen=null;guess=null;closeMap();updateHeader();setPanel(false);showOverlay('loading','Encontrando uma rua','Buscando um panorama brasileiro…');let lastError;
+ if(loading)return;const serial=session;loading=true;stage='loading';resetTimedView();tried=new Set();chosen=null;guess=null;closeMap();updateHeader();setPanel(false);showOverlay('loading','Encontrando uma rua','Buscando um panorama brasileiro…');let lastError;
  try{
   setupMap();clearMap();await setupViewer();
   const region=regions[history.length]||REGION_NAMES[history.length%5];let refreshed=false;
@@ -75,7 +100,7 @@ async function startRound(){
     const loc=img.lngLat;
     chosen={...p,lat:Number.isFinite(loc?.lat)?loc.lat:p.lat,lng:Number.isFinite(loc?.lng)?loc.lng:p.lng};
     recent.push({lat:chosen.lat,lng:chosen.lng,id:chosen.id,area:chosen.area});recent=recent.slice(-80);storageSet('geobrasil.recent.v1',recent);
-    stage='playing';hideOverlay();setPanel(true);try{viewer.resize()}catch{}updateHeader();return;
+    stage='playing';hideOverlay();setPanel(true);try{viewer.resize()}catch{}updateHeader();startClock();return;
    }catch(e){lastError=e;if(serial===session)showOverlay('loading','Buscando outra localização','A imagem anterior não carregou. Tentando outra…')}
   }
   if(serial!==session)return;
@@ -87,10 +112,10 @@ function startGame(){
 }
 function fitResult(){if(!map||!chosen||!guess)return;const bound=L.latLngBounds([[chosen.lat,chosen.lng],[guess.lat,guess.lng]]);map.fitBounds(bound,{padding:[42,42],maxZoom:14,animate:false})}
 function confirmGuess(){
- if(stage!=='playing'||!guess||!chosen)return;
+ updateClock();if(!canGuess()||!guess||!chosen)return;stopClock();
  const original=Object.freeze({...chosen});const picked=Object.freeze({...guess});const km=distance(original,picked);const score=points(km);history.push({point:original,guess:picked,km,score});stage='result';
  $('confirm').hidden=true;$('next').hidden=false;$('result').hidden=false;$('hint').hidden=true;$('panel-label').textContent='RESULTADO';$('panel-title').textContent=score===100?'Na mosca!':score>=75?'Bem perto!':'Local revelado';
- $('distance').textContent=formatDistance(km);$('round-score').textContent=score+' / 100';$('round-score').className='earned';$('location').replaceChildren(document.createTextNode('Localidade de referência: '+original.area+' · '),Object.assign(document.createElement('a'),{href:'https://www.mapillary.com/app/?pKey='+encodeURIComponent(original.id),target:'_blank',rel:'noopener',textContent:'Ver imagem'}));
+ $('distance').textContent=formatDistance(km);$('round-score').textContent=score+' / 100';$('round-score').className='earned';$('location').textContent=locationName(original);
  truthMarker=marker(original,true);line=L.polyline([[original.lat,original.lng],[picked.lat,picked.lng]],{color:'#355b45',weight:3,dashArray:'6 7',opacity:.9}).addTo(map);
  $('next').replaceChildren(document.createTextNode(history.length>=TOTAL?'Ver resultado final':'Próxima rodada'),Object.assign(document.createElement('span'),{textContent:'→'}));
  $('reset-view').disabled=true;$('open-map').disabled=false;updateHeader();openMap();fitResult();
@@ -99,10 +124,11 @@ function confirmGuess(){
 }
 function showSummary(){
  if(history.length!==TOTAL)return;stage='finished';updateHeader();$('final-score').textContent=lastTotal;$('final-title').textContent=lastTotal>=450?'Brasil na ponta da língua':lastTotal>=300?'Ótima partida':'Resultado final';$('final-note').textContent='Recorde pessoal: '+Math.max(lastTotal,Number(storageGet('geobrasil.best.v1',0))||0)+' / 500';
- $('round-list').replaceChildren(...history.map((r,i)=>{const row=document.createElement('div');row.className='round-row';const a=document.createElement('span');a.textContent=(i+1)+'. '+r.point.area;const d=document.createElement('span');d.textContent=formatDistance(r.km);const score=document.createElement('strong');score.textContent='+'+r.score;row.append(a,d,score);return row}));if(!$('summary').open)$('summary').showModal()
+ $('round-list').replaceChildren(...history.map((r,i)=>{const row=document.createElement('div');row.className='round-row';const a=document.createElement('span');a.textContent=(i+1)+'. '+locationName(r.point);const d=document.createElement('span');d.textContent=formatDistance(r.km);const score=document.createElement('strong');score.textContent='+'+r.score;row.append(a,d,score);return row}));if(!$('summary').open)$('summary').showModal()
 }
-async function resetView(){if(stage!=='playing'||resetBusy||!chosen||!viewer)return;resetBusy=true;$('reset-view').disabled=true;try{await withTimeout(viewer.moveTo(chosen.id),12000)}catch{}finally{resetBusy=false;$('reset-view').disabled=stage!=='playing'}}
+async function resetView(){updateClock();if(stage!=='playing'||resetBusy||!chosen||!viewer)return;resetBusy=true;$('reset-view').disabled=true;try{await withTimeout(viewer.moveTo(chosen.id),12000)}catch{}finally{resetBusy=false;$('reset-view').disabled=stage!=='playing'}}
 function next(){if(stage==='finished'){showSummary();return}if(stage!=='result')return;if(history.length>=TOTAL){showSummary();return}startRound()}
 $('start').addEventListener('click',startGame);$('confirm').addEventListener('click',confirmGuess);$('next').addEventListener('click',next);$('open-map').addEventListener('click',openMap);$('close-map').addEventListener('click',closeMap);$('reset-map').addEventListener('click',mapReset);$('reset-view').addEventListener('click',resetView);$('play-again').addEventListener('click',startGame);$('review').addEventListener('click',()=>{$('summary').close();openMap()});$('brand').addEventListener('click',e=>e.preventDefault());$('restart').addEventListener('click',()=>{if(loading)return;if(stage==='welcome'||stage==='finished'||window.confirm('Reiniciar a partida atual?'))startGame()});
+document.addEventListener('visibilitychange',updateClock);window.addEventListener('pageshow',updateClock);
 window.addEventListener('resize',()=>{map?.invalidateSize({pan:false});try{viewer?.resize()}catch{}});
 updateHeader();updateRecord();try{setupMap()}catch{}
